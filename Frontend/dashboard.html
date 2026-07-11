@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Real-Time Chat</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+</head>
+<body class="dashboard-page">
+    <div class="dashboard-container">
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo-small">&#128172;</div>
+                <h3>Chats</h3>
+            </div>
+            <div class="sidebar-user">
+                <div class="user-avatar" id="userAvatar"></div>
+                <div class="user-info">
+                    <span id="currentUserName"></span>
+                    <small id="currentUserUsername"></small>
+                </div>
+            </div>
+            <div class="sidebar-section">
+                <h4>Available Users</h4>
+                <div id="usersList" class="users-list"></div>
+            </div>
+            <button class="btn btn-logout" id="logoutBtn">Logout</button>
+        </div>
+
+        <div class="chat-area">
+            <div class="chat-header" id="chatHeader">
+                <div class="chat-header-info">
+                    <div class="user-avatar-small" id="chatUserAvatar"></div>
+                    <div>
+                        <h3 id="chatUserName">Select a user to start chatting</h3>
+                        <small id="chatUserStatus"></small>
+                    </div>
+                </div>
+                <div class="chat-actions" id="chatActions" style="display:none;">
+                    <button class="btn-icon" id="editBtn" title="Edit Message">&#9998;</button>
+                    <button class="btn-icon btn-delete" id="deleteBtn" title="Delete Message">&#128465;</button>
+                </div>
+            </div>
+
+            <div class="chat-messages" id="chatMessages">
+                <div class="empty-chat">
+                    <div class="empty-icon">&#128172;</div>
+                    <p>Select a user from the sidebar to start a conversation</p>
+                </div>
+            </div>
+
+            <div class="chat-input-area" id="chatInputArea" style="display:none;">
+                <input type="text" id="messageInput" placeholder="Type a message..." autocomplete="off">
+                <button class="btn btn-primary" id="sendBtn">Send</button>
+            </div>
+
+            <div class="edit-bar" id="editBar" style="display:none;">
+                <input type="text" id="editInput" placeholder="Edit message..." autocomplete="off">
+                <button class="btn btn-primary" id="saveEditBtn">Save</button>
+                <button class="btn btn-secondary" id="cancelEditBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+    <script>
+    (function() {
+        var currentUser = JSON.parse(localStorage.getItem('currentUser'));
+        if (!currentUser) {
+            window.location.href = '/login/';
+            return;
+        }
+
+        var selectedUser = null;
+        var selectedMessageId = null;
+        var editingMessageId = null;
+
+        var usersList = document.getElementById('usersList');
+        var chatMessages = document.getElementById('chatMessages');
+        var chatUserName = document.getElementById('chatUserName');
+        var chatUserStatus = document.getElementById('chatUserStatus');
+        var chatInputArea = document.getElementById('chatInputArea');
+        var messageInput = document.getElementById('messageInput');
+        var sendBtn = document.getElementById('sendBtn');
+        var logoutBtn = document.getElementById('logoutBtn');
+        var chatActions = document.getElementById('chatActions');
+        var editBtn = document.getElementById('editBtn');
+        var deleteBtn = document.getElementById('deleteBtn');
+        var editBar = document.getElementById('editBar');
+        var editInput = document.getElementById('editInput');
+        var saveEditBtn = document.getElementById('saveEditBtn');
+        var cancelEditBtn = document.getElementById('cancelEditBtn');
+
+        document.getElementById('currentUserName').textContent = currentUser.full_name;
+        document.getElementById('currentUserUsername').textContent = '@' + currentUser.username;
+        document.getElementById('userAvatar').textContent = getInitials(currentUser.full_name);
+
+        function getInitials(name) {
+            return name.split(' ').map(function(w) { return w[0]; }).join('').toUpperCase().slice(0, 2);
+        }
+
+        function escapeHtml(text) {
+            var div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        async function loadUsers() {
+            try {
+                var response = await fetch('/users/');
+                var users = await response.json();
+                var otherUsers = users.filter(function(u) { return u.username !== currentUser.username; });
+                usersList.innerHTML = '';
+                otherUsers.forEach(function(user) {
+                    var item = document.createElement('div');
+                    item.className = 'user-item';
+                    if (selectedUser && selectedUser.username === user.username) {
+                        item.classList.add('active');
+                    }
+                    item.innerHTML = '<div class="user-item-avatar">' + getInitials(user.full_name) + '</div>' +
+                        '<div class="user-item-info">' +
+                        '<div class="user-item-name">' + escapeHtml(user.full_name) + '</div>' +
+                        '<div class="user-item-email">@' + escapeHtml(user.username) + '</div>' +
+                        '</div>';
+                    item.addEventListener('click', function() { selectUser(user); });
+                    usersList.appendChild(item);
+                });
+            } catch (err) {
+                console.error('Failed to load users:', err);
+            }
+        }
+
+        function selectUser(user) {
+            selectedUser = user;
+            selectedMessageId = null;
+            editingMessageId = null;
+            chatUserName.textContent = user.full_name;
+            chatUserStatus.textContent = '@' + user.username;
+            chatInputArea.style.display = 'flex';
+            chatActions.style.display = 'none';
+            editBar.style.display = 'none';
+            messageInput.focus();
+            loadUsers();
+            loadMessages();
+        }
+
+        async function loadMessages() {
+            if (!selectedUser) return;
+            try {
+                var response = await fetch('/conversation/' + currentUser.username + '/');
+                var conversations = await response.json();
+                var conv = null;
+                for (var i = 0; i < conversations.length; i++) {
+                    if (conversations[i].with_user === selectedUser.username) {
+                        conv = conversations[i];
+                        break;
+                    }
+                }
+                chatMessages.innerHTML = '';
+                if (conv && conv.messages.length > 0) {
+                    conv.messages.forEach(function(msg) { appendMessage(msg); });
+                    chatMessages.scrollTop = chatMessages.scrollHeight;
+                } else {
+                    chatMessages.innerHTML = '<div class="empty-chat">' +
+                        '<div class="empty-icon">&#128172;</div>' +
+                        '<p>No messages yet. Say hello!</p></div>';
+                }
+            } catch (err) {
+                console.error('Failed to load messages:', err);
+            }
+        }
+
+        function appendMessage(msg) {
+            var isSent = msg.sender === currentUser.username;
+            var div = document.createElement('div');
+            div.className = 'message ' + (isSent ? 'sent' : 'received');
+            div.dataset.chatId = msg.chat_id;
+            div.innerHTML = '<div class="message-bubble">' + escapeHtml(msg.message) + '</div>' +
+                '<div class="message-meta">' + escapeHtml(msg.sender) + ' &middot; ' + msg.sent_at + '</div>';
+            div.addEventListener('click', function() {
+                document.querySelectorAll('.message.selected').forEach(function(m) { m.classList.remove('selected'); });
+                div.classList.add('selected');
+                selectedMessageId = msg.chat_id;
+                chatActions.style.display = isSent ? 'flex' : 'none';
+            });
+            chatMessages.appendChild(div);
+        }
+
+        async function sendMessage() {
+            var text = messageInput.value.trim();
+            if (!text || !selectedUser) return;
+            try {
+                var response = await fetch('/chats/send/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        sender: currentUser.username,
+                        receiver: selectedUser.username,
+                        message: text
+                    })
+                });
+                if (response.ok) {
+                    messageInput.value = '';
+                    loadMessages();
+                }
+            } catch (err) {
+                console.error('Failed to send message:', err);
+            }
+        }
+
+        sendBtn.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        editBtn.addEventListener('click', function() {
+            if (!selectedMessageId) return;
+            editingMessageId = selectedMessageId;
+            var msgEl = document.querySelector('.message[data-chat-id="' + selectedMessageId + '"] .message-bubble');
+            if (msgEl) {
+                editInput.value = msgEl.textContent;
+                editBar.style.display = 'flex';
+                chatActions.style.display = 'none';
+                editInput.focus();
+            }
+        });
+
+        saveEditBtn.addEventListener('click', async function() {
+            if (!editingMessageId) return;
+            var text = editInput.value.trim();
+            if (!text) return;
+            try {
+                var response = await fetch('/chats/update/' + editingMessageId + '/', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text })
+                });
+                if (response.ok) {
+                    editBar.style.display = 'none';
+                    editingMessageId = null;
+                    selectedMessageId = null;
+                    loadMessages();
+                }
+            } catch (err) {
+                console.error('Failed to edit message:', err);
+            }
+        });
+
+        cancelEditBtn.addEventListener('click', function() {
+            editBar.style.display = 'none';
+            editingMessageId = null;
+        });
+
+        deleteBtn.addEventListener('click', async function() {
+            if (!selectedMessageId) return;
+            if (!confirm('Are you sure you want to delete this message?')) return;
+            try {
+                var response = await fetch('/chats/delete/' + selectedMessageId + '/', { method: 'DELETE' });
+                if (response.ok) {
+                    selectedMessageId = null;
+                    chatActions.style.display = 'none';
+                    loadMessages();
+                }
+            } catch (err) {
+                console.error('Failed to delete message:', err);
+            }
+        });
+
+        logoutBtn.addEventListener('click', function() {
+            localStorage.removeItem('currentUser');
+            window.location.href = '/login/';
+        });
+
+        loadUsers();
+    })();
+    </script>
+</body>
+</html>
